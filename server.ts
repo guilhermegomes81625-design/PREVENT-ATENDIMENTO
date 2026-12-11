@@ -130,13 +130,39 @@ async function startServer() {
   });
 
   const state = loadState();
+  const activeTokens = new Set<string>();
   let sessionAuthed = false;
+
+  function signServerToken(expires: number): string {
+    const payload = String(expires);
+    const sig = sha256Hex(`${DEFAULT_ADMIN_HASH}:${payload}`);
+    return `${payload}.${sig}`;
+  }
+
+  function verifyServerToken(token: string): boolean {
+    if (!token || !token.includes('.')) return false;
+    const [payload, sig] = token.split('.');
+    const expires = Number(payload);
+    if (!Number.isFinite(expires) || expires <= Date.now()) return false;
+    return timingSafeHexEqual(sig, sha256Hex(`${DEFAULT_ADMIN_HASH}:${payload}`));
+  }
+
+  function isRequestAuthed(req: express.Request): boolean {
+    const auth = req.headers.authorization || '';
+    const bearer = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
+    const cookieMatch = req.headers.cookie?.match(/(?:^|;\s*)atendimento_session=([^;\s]+)(?:;|$)/)?.[1] || '';
+    const token = bearer || cookieMatch;
+    if (token && (activeTokens.has(token) || verifyServerToken(token))) {
+      return true;
+    }
+    return sessionAuthed;
+  }
 
   // Availability endpoint
   app.get('/api/availability', (_req, res) => {
     const active = state.attendantsData.attendants.filter((a) => a.active);
     if (active.length === 0) {
-      return res.status(503).json({ error: 'Nenhum atendente disponível no momento.' });
+      return res.status(503).json({ error: 'Nenhum atendente disponível no momento.', paused: true });
     }
     const current = active[state.rotationIndex % active.length];
     res.json({ phone: current.phone, name: current.name });
@@ -146,7 +172,7 @@ async function startServer() {
   app.post('/api/route', (_req, res) => {
     const active = state.attendantsData.attendants.filter((a) => a.active);
     if (active.length === 0) {
-      return res.status(503).json({ error: 'Nenhum atendente ativo no momento.' });
+      return res.status(503).json({ error: 'Nenhum atendente ativo no momento.', paused: true });
     }
     const selected = active[state.rotationIndex % active.length];
     state.rotationIndex = (state.rotationIndex + 1) % active.length;
@@ -163,8 +189,8 @@ async function startServer() {
   });
 
   // Session endpoints
-  app.get('/api/session', (_req, res) => {
-    res.json({ authenticated: sessionAuthed });
+  app.get('/api/session', (req, res) => {
+    res.json({ authenticated: isRequestAuthed(req) });
   });
 
   app.post('/api/session', (req, res) => {
@@ -178,19 +204,28 @@ async function startServer() {
       timingSafeHexEqual(providedHash, sha256Hex(envPassword));
     if (provided && (matchesDefault || matchesEnv)) {
       sessionAuthed = true;
-      return res.json({ authenticated: true });
+      const token = signServerToken(Date.now() + 28800000);
+      activeTokens.add(token);
+      res.setHeader('Set-Cookie', `atendimento_session=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=28800`);
+      return res.json({ authenticated: true, token });
     }
     return res.status(401).json({ error: 'Senha incorreta.' });
   });
 
-  app.delete('/api/session', (_req, res) => {
+  app.delete('/api/session', (req, res) => {
     sessionAuthed = false;
+    const auth = req.headers.authorization || '';
+    const bearer = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
+    const cookieMatch = req.headers.cookie?.match(/(?:^|;\s*)atendimento_session=([^;\s]+)(?:;|$)/)?.[1] || '';
+    if (bearer) activeTokens.delete(bearer);
+    if (cookieMatch) activeTokens.delete(cookieMatch);
+    res.setHeader('Set-Cookie', 'atendimento_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0');
     res.json({ authenticated: false });
   });
 
   // Admin attendants management endpoints
   app.get('/api/admin', (req, res) => {
-    if (!sessionAuthed) {
+    if (!isRequestAuthed(req)) {
       return res.status(401).json({ error: 'Não autorizado.' });
     }
     const range = resolveDateRange(req.query as Record<string, unknown>, Date.now());
@@ -240,7 +275,7 @@ async function startServer() {
   });
 
   app.put('/api/admin', (req, res) => {
-    if (!sessionAuthed) {
+    if (!isRequestAuthed(req)) {
       return res.status(401).json({ error: 'Não autorizado.' });
     }
     const { attendants, version } = req.body || {};

@@ -119,3 +119,34 @@ test('tracks total and per-attendant routed clients across date periods and upda
   assert.equal(customStats.byAttendant['att-1'], 1);
   assert.equal(customStats.byAttendant['att-2'], 1);
 });
+
+test('supports Bearer token auth and fallback when D1 DB is unbound', async () => {
+  const { call, env } = setup();
+  delete env.DB;
+  delete env.ADMIN_PASSWORD;
+
+  const avail = await call('availability');
+  assert.equal(avail.status, 200);
+  assert.equal((await avail.json()).phone, '5511949283716');
+
+  const routed = await call('route', 'POST', {});
+  assert.equal(routed.status, 200);
+  assert.equal((await routed.json()).phone, '5511949283716');
+
+  const login = await call('session', 'POST', { password: '117711' });
+  assert.equal(login.status, 200);
+  const loginJson = await login.json();
+  assert.ok(loginJson.token);
+
+  const admRes = await onRequest({
+    env,
+    request: new Request('https://test.example/api/admin?period=today', {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${loginJson.token}` },
+    }),
+  });
+  assert.equal(admRes.status, 200);
+  const admJson = await admRes.json();
+  assert.equal(admJson.dbMissing, true);
+  assert.equal(admJson.stats.totalRouted, 1);
+});

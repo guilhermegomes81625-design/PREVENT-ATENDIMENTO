@@ -44,6 +44,8 @@ import { Attendant, PanelData, PanelStats, PeriodPreset } from './types.ts';
 
 const SYNC_CHANNEL = 'central_atendimento_sync';
 const SYNC_STORAGE_KEY = 'central_atendimento_sync_ts';
+const PANEL_TOKEN_KEY = 'central_atendimento_panel_token';
+const DEFAULT_FALLBACK_PHONE = '5511949283716';
 
 function normalizeBrPhone(raw: string): string {
   const digits = raw.replace(/\D/g, '');
@@ -115,19 +117,28 @@ function WhatsAppIcon({ className = 'w-5 h-5' }: { className?: string }) {
 
 // Hook to manage live attendant rotation & WhatsApp redirection
 function useAttendantRouting(wrapperRef: React.RefObject<HTMLDivElement | null>) {
-  const [phone, setPhone] = useState<string>('5511949283716');
+  const [phone, setPhone] = useState<string>(DEFAULT_FALLBACK_PHONE);
   const [routingNotice, setRoutingNotice] = useState<string>('');
+  const [fallbackHref, setFallbackHref] = useState<string>('');
   const routingLock = useRef<boolean>(false);
+  const phoneRef = useRef<string>(DEFAULT_FALLBACK_PHONE);
+  phoneRef.current = phone;
 
   useEffect(() => {
     let isMounted = true;
     const fetchAvailability = async () => {
       try {
         const res = await fetch('/api/availability', { cache: 'no-store' });
-        if (res.ok) {
-          const data = await res.json();
-          if (isMounted) setPhone(data.phone || '');
-        } else if (res.status === 503 && isMounted) {
+        const raw = await res.text();
+        let data: any = {};
+        try {
+          data = raw ? JSON.parse(raw) : {};
+        } catch {
+          data = {};
+        }
+        if (res.ok && data.phone && isValidBrPhone(data.phone)) {
+          if (isMounted) setPhone(data.phone);
+        } else if (res.status === 503 && data?.paused && isMounted) {
           setPhone('');
         }
       } catch {
@@ -171,7 +182,10 @@ function useAttendantRouting(wrapperRef: React.RefObject<HTMLDivElement | null>)
 
   useEffect(() => {
     if (!routingNotice) return;
-    const timer = setTimeout(() => setRoutingNotice(''), 7000);
+    const timer = setTimeout(() => {
+      setRoutingNotice('');
+      setFallbackHref('');
+    }, 9000);
     return () => clearTimeout(timer);
   }, [routingNotice]);
 
@@ -182,17 +196,14 @@ function useAttendantRouting(wrapperRef: React.RefObject<HTMLDivElement | null>)
     const handleNativeWhatsAppClick = async (e: MouseEvent) => {
       const container = wrapperRef.current;
       if (!container) return;
-      const target = (e.target instanceof Element ? e.target : null)?.closest('a[href]');
+      const target = (e.target instanceof Element ? e.target : null)?.closest('a[href], a[data-wa-link="true"]');
       if (!target || !container.contains(target)) return;
 
       const anchor = target as HTMLAnchorElement;
-      let url: URL;
-      try {
-        url = new URL(anchor.href);
-      } catch {
-        return;
-      }
-      if (url.hostname !== 'wa.me') return;
+      if (anchor.dataset.waBypass === '1') return;
+
+      const isWaHref = anchor.href && anchor.href.includes('wa.me');
+      if (!anchor.dataset.waLink && !isWaHref) return;
       if (e.button !== 0 && e.button !== 1) return;
       if (routingLock.current) {
         e.preventDefault();
@@ -201,36 +212,70 @@ function useAttendantRouting(wrapperRef: React.RefObject<HTMLDivElement | null>)
 
       e.preventDefault();
       routingLock.current = true;
+      setFallbackHref('');
+
+      let message = anchor.dataset.waMessage || '';
+      if (!message && isWaHref) {
+        try {
+          message = new URL(anchor.href).searchParams.get('text') || '';
+        } catch {
+          message = '';
+        }
+      }
+
+      const isNewTab =
+        e.button === 1 || e.ctrlKey || e.metaKey || e.shiftKey || anchor.target === '_blank';
+      let newWin: Window | null = null;
+      if (isNewTab) {
+        try {
+          newWin = window.open('about:blank', '_blank');
+          if (newWin) newWin.opener = null;
+        } catch {
+          newWin = null;
+        }
+      }
 
       try {
-        const message = url.searchParams.get('text') || '';
-        const isNewTab =
-          e.button === 1 || e.ctrlKey || e.metaKey || e.shiftKey || anchor.target === '_blank';
-        const newWin = isNewTab ? window.open('about:blank', '_blank') : null;
-        if (newWin) newWin.opener = null;
-
         setRoutingNotice('Conectando ao canal seguro do WhatsApp…');
 
         let targetPhone = '';
-        const res = await fetch('/api/route', {
-          method: 'POST',
-          cache: 'no-store',
-          headers: { 'Content-Type': 'application/json' },
-          body: '{}',
-        });
-        const data = await res.json();
-        if (!res.ok) {
-          if (newWin) newWin.close();
-          throw new Error(data.error || 'Atendimento temporariamente indisponível.');
-        }
-        if (data.phone && isValidBrPhone(data.phone)) {
-          targetPhone = data.phone;
-          setPhone(targetPhone);
+        let attendantName = '';
+        try {
+          const res = await fetch('/api/route', {
+            method: 'POST',
+            cache: 'no-store',
+            headers: { 'Content-Type': 'application/json' },
+            body: '{}',
+          });
+          const raw = await res.text();
+          let data: any = {};
+          try {
+            data = raw ? JSON.parse(raw) : {};
+          } catch {
+            data = {};
+          }
+          if (res.status === 503 && data?.paused) {
+            if (newWin && !newWin.closed) newWin.close();
+            throw new Error(data.error || 'Nenhum atendente disponível no momento.');
+          }
+          if (res.ok && data.phone && isValidBrPhone(data.phone)) {
+            targetPhone = data.phone;
+            attendantName = data.name || '';
+            setPhone(targetPhone);
+          }
+        } catch (routeErr: any) {
+          if (routeErr?.message && routeErr.message.includes('Nenhum atendente')) {
+            throw routeErr;
+          }
+          // Fall back to currently displayed WhatsApp phone if routing endpoint is unreachable.
         }
 
         if (!targetPhone) {
-          if (newWin) newWin.close();
-          throw new Error('Nenhum atendente disponível no momento. Tente novamente em instantes.');
+          if (phoneRef.current && isValidBrPhone(phoneRef.current)) {
+            targetPhone = phoneRef.current;
+          } else {
+            targetPhone = DEFAULT_FALLBACK_PHONE;
+          }
         }
 
         const finalUrl = `https://wa.me/${targetPhone}?text=${encodeURIComponent(message)}`;
@@ -247,7 +292,7 @@ function useAttendantRouting(wrapperRef: React.RefObject<HTMLDivElement | null>)
           link_url: finalUrl,
           link_domain: 'wa.me',
           wa_phone: targetPhone,
-          attendant_name: data.name || '',
+          attendant_name: attendantName,
         });
         if (typeof win.gtag === 'function') {
           win.gtag('event', 'whatsapp_click', {
@@ -257,12 +302,31 @@ function useAttendantRouting(wrapperRef: React.RefObject<HTMLDivElement | null>)
           });
         }
 
-        if (newWin) {
-          newWin.location.replace(finalUrl);
+        if (newWin && !newWin.closed) {
+          try {
+            newWin.location.replace(finalUrl);
+            setRoutingNotice('');
+            return;
+          } catch {
+            // Fall through if browser blocked cross-origin replace.
+          }
+        }
+
+        const insideIframe = (() => {
+          try {
+            return window.top !== window.self;
+          } catch {
+            return true;
+          }
+        })();
+
+        if (insideIframe) {
+          setFallbackHref(finalUrl);
+          setRoutingNotice('Clique no link abaixo para abrir o WhatsApp:');
         } else {
+          setRoutingNotice('');
           window.location.assign(finalUrl);
         }
-        setRoutingNotice('');
       } catch (err: any) {
         setRoutingNotice(err.message || 'Não foi possível conectar. Tente novamente.');
       } finally {
@@ -279,18 +343,19 @@ function useAttendantRouting(wrapperRef: React.RefObject<HTMLDivElement | null>)
   }, [wrapperRef]);
 
   const buildWhatsAppUrl = (text: string) => {
-    return phone ? `https://wa.me/${phone}?text=${encodeURIComponent(text)}` : undefined;
+    const activePhone = phone || DEFAULT_FALLBACK_PHONE;
+    return `https://wa.me/${activePhone}?text=${encodeURIComponent(text)}`;
   };
 
   const contactLabel = phone ? formatBrPhone(phone) : 'Atendimento temporariamente pausado';
 
-  return { phone, buildWhatsAppUrl, contactLabel, routingNotice };
+  return { phone, buildWhatsAppUrl, contactLabel, routingNotice, fallbackHref };
 }
 
 // Unified Customer Care Portal
 function CustomerCareView({ navigate }: { navigate: (path: string) => void }) {
   const wrapperRef = useRef<HTMLDivElement>(null);
-  const { buildWhatsAppUrl, contactLabel, routingNotice } = useAttendantRouting(wrapperRef);
+  const { buildWhatsAppUrl, contactLabel, routingNotice, fallbackHref } = useAttendantRouting(wrapperRef);
   const [chatStep, setChatStep] = useState<number>(0);
   const [openFaq, setOpenFaq] = useState<number | null>(null);
   const [activePolicyTab, setActivePolicyTab] = useState<'privacidade' | 'termos' | 'cookies' | 'prazos'>('privacidade');
@@ -386,7 +451,18 @@ function CustomerCareView({ navigate }: { navigate: (path: string) => void }) {
     <div ref={wrapperRef} className="central-page-wrapper">
       {routingNotice && (
         <div className="routing-notice" role="status">
-          {routingNotice}
+          <span>{routingNotice}</span>
+          {fallbackHref && (
+            <a
+              href={fallbackHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              data-wa-bypass="1"
+              className="ml-2 underline font-bold text-emerald-300"
+            >
+              Abrir WhatsApp →
+            </a>
+          )}
         </div>
       )}
 
@@ -473,6 +549,8 @@ function CustomerCareView({ navigate }: { navigate: (path: string) => void }) {
             <div className="fade-in-up mt-2">
               <a
                 href={buildWhatsAppUrl('Olá! Gostaria de iniciar meu atendimento com a equipe.')}
+                data-wa-link="true"
+                data-wa-message="Olá! Gostaria de iniciar meu atendimento com a equipe."
                 target="_blank"
                 rel="noopener noreferrer"
                 className="whatsapp-action-btn"
@@ -499,6 +577,8 @@ function CustomerCareView({ navigate }: { navigate: (path: string) => void }) {
               <a
                 key={title}
                 href={buildWhatsAppUrl(message)}
+                data-wa-link="true"
+                data-wa-message={message}
                 target="_blank"
                 rel="noopener noreferrer"
                 className={`department-option-row ${featured ? 'featured' : ''}`}
@@ -553,6 +633,8 @@ function CustomerCareView({ navigate }: { navigate: (path: string) => void }) {
         {/* BOTÃO ADICIONAL DE ATENDIMENTO */}
         <a
           href={buildWhatsAppUrl('Olá! Gostaria de ser atendido pela equipe.')}
+          data-wa-link="true"
+          data-wa-message="Olá! Gostaria de ser atendido pela equipe."
           target="_blank"
           rel="noopener noreferrer"
           className="whatsapp-action-btn"
@@ -603,6 +685,8 @@ function CustomerCareView({ navigate }: { navigate: (path: string) => void }) {
                 <span className="company-field-label">Telefone</span>
                 <a
                   href={buildWhatsAppUrl('Olá! Gostaria de informações de atendimento.')}
+                  data-wa-link="true"
+                  data-wa-message="Olá! Gostaria de informações de atendimento."
                   target="_blank"
                   rel="noopener noreferrer"
                   className="whatsapp-footer-link text-emerald-700 font-bold hover:underline inline-flex items-center gap-1.5 mt-0.5 text-[13px]"
@@ -864,6 +948,7 @@ function AdminPanelView({ navigate }: { navigate: (path: string) => void }) {
   const [appliedCustomFrom, setAppliedCustomFrom] = useState<string>(() => getTodayBrt());
   const [appliedCustomTo, setAppliedCustomTo] = useState<string>(() => getTodayBrt());
   const [liveHomePhone, setLiveHomePhone] = useState<string>('');
+  const [dbMissing, setDbMissing] = useState<boolean>(false);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState<boolean>(false);
@@ -876,12 +961,19 @@ function AdminPanelView({ navigate }: { navigate: (path: string) => void }) {
   hasUnsavedRef.current = hasUnsavedChanges;
 
   const callApi = useCallback(async (endpoint: string, options: RequestInit = {}) => {
+    let savedToken = '';
+    try {
+      savedToken = sessionStorage.getItem(PANEL_TOKEN_KEY) || '';
+    } catch {
+      savedToken = '';
+    }
     const res = await fetch(`/api/${endpoint}`, {
       ...options,
       credentials: 'same-origin',
       cache: 'no-store',
       headers: {
         'Content-Type': 'application/json',
+        ...(savedToken ? { Authorization: `Bearer ${savedToken}` } : {}),
         ...(options.headers || {}),
       },
     });
@@ -894,6 +986,11 @@ function AdminPanelView({ navigate }: { navigate: (path: string) => void }) {
     }
     if (!res.ok) {
       if (res.status === 401 && endpoint !== 'session') {
+        try {
+          sessionStorage.removeItem(PANEL_TOKEN_KEY);
+        } catch {
+          // ignore
+        }
         setIsAuthenticated(false);
       }
       throw new Error(data.error || 'Não foi possível concluir.');
@@ -932,6 +1029,7 @@ function AdminPanelView({ navigate }: { navigate: (path: string) => void }) {
     if (data.stats) {
       setStats(data.stats);
     }
+    setDbMissing(Boolean(data.dbMissing));
   }
 
   const refreshAdmin = useCallback(
@@ -1021,10 +1119,17 @@ function AdminPanelView({ navigate }: { navigate: (path: string) => void }) {
     setIsSubmitting(true);
     setErrorMessage('');
     try {
-      await callApi('session', {
+      const loginData = await callApi('session', {
         method: 'POST',
         body: JSON.stringify({ password: passwordInput.trim() }),
       });
+      if (loginData?.token) {
+        try {
+          sessionStorage.setItem(PANEL_TOKEN_KEY, String(loginData.token));
+        } catch {
+          // ignore
+        }
+      }
       setPasswordInput('');
       const adminData = await callApi(buildAdminEndpoint(period, appliedCustomFrom, appliedCustomTo));
       applyLoadedData(adminData, true);
@@ -1143,6 +1248,11 @@ function AdminPanelView({ navigate }: { navigate: (path: string) => void }) {
       setIsSubmitting(true);
       try {
         await callApi('session', { method: 'DELETE' });
+        try {
+          sessionStorage.removeItem(PANEL_TOKEN_KEY);
+        } catch {
+          // ignore
+        }
         setAttendants([]);
         setStats(null);
         setIsAuthenticated(false);
@@ -1211,6 +1321,12 @@ function AdminPanelView({ navigate }: { navigate: (path: string) => void }) {
               </button>
             </div>
           </header>
+
+          {dbMissing && (
+            <div className="panel-warning">
+              Aviso: Banco de dados D1 (<code>DB</code>) não vinculado no Cloudflare Pages. Os números estão funcionando em memória temporária — vincule um banco D1 como <code>DB</code> nas configurações do Cloudflare para manter alterações após reinicializações.
+            </div>
+          )}
 
           {/* INDICADOR EM TEMPO REAL DO NÚMERO NA HOME */}
           <div className="panel-live-strip">

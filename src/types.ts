@@ -29,4 +29,5 @@ export interface PanelData {
   version: number;
   updatedAt: string;
   stats?: PanelStats;
+  dbMissing?: boolean;
 }
