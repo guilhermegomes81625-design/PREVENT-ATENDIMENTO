@@ -63,7 +63,7 @@ export async function onRequest({ request, env }) {
       if (method === 'GET') return json({ authenticated });
       if (method === 'DELETE') {
         if (cookie) await env.DB.prepare('DELETE FROM atendimento_sessions WHERE token=?').bind(await hash(cookie)).run();
-        return json({ authenticated: false }, 200, { 'Set-Cookie': 'atendimento_session=; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=0' });
+        return json({ authenticated: false }, 200, { 'Set-Cookie': 'atendimento_session=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0' });
       }
       if (method === 'POST') {
         if (env.ADMIN_PASSWORD === '') return json({ error: 'Configure ADMIN_PASSWORD nos segredos do Cloudflare para ativar o painel.' }, 503);
@@ -72,15 +72,18 @@ export async function onRequest({ request, env }) {
         const attempt = await env.DB.prepare('SELECT count FROM atendimento_attempts WHERE ip=?').bind(ip).first();
         if (attempt.count > 10) return json({ error: 'Muitas tentativas. Aguarde 15 minutos.' }, 429);
         const body = await request.json();
-        const expectedHash = env.ADMIN_PASSWORD ? await hash(env.ADMIN_PASSWORD) : DEFAULT_ADMIN_HASH;
-        if (typeof body.password !== 'string' || await hash(body.password) !== expectedHash) return json({ error: 'Senha incorreta.' }, 401);
+        const provided = typeof body.password === 'string' ? body.password.trim() : '';
+        const providedHash = provided ? await hash(provided) : '';
+        const matchesDefault = providedHash === DEFAULT_ADMIN_HASH;
+        const matchesEnv = Boolean(env.ADMIN_PASSWORD) && providedHash === await hash(env.ADMIN_PASSWORD);
+        if (!provided || (!matchesDefault && !matchesEnv)) return json({ error: 'Senha incorreta.' }, 401);
         const token = Array.from(crypto.getRandomValues(new Uint8Array(32)), b => b.toString(16).padStart(2, '0')).join('');
         await env.DB.batch([
           env.DB.prepare('DELETE FROM atendimento_sessions WHERE expires<?').bind(now),
           env.DB.prepare('INSERT INTO atendimento_sessions (token,expires) VALUES (?,?)').bind(await hash(token), now + 28800000),
           env.DB.prepare('DELETE FROM atendimento_attempts WHERE ip=?').bind(ip),
         ]);
-        return json({ authenticated: true }, 200, { 'Set-Cookie': `atendimento_session=${token}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=28800` });
+        return json({ authenticated: true }, 200, { 'Set-Cookie': `atendimento_session=${token}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=28800` });
       }
     }
     if (path === '/api/admin') {

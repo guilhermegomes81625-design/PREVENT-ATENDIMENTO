@@ -169,10 +169,14 @@ async function startServer() {
 
   app.post('/api/session', (req, res) => {
     const { password } = req.body || {};
-    const expectedHash = process.env.ADMIN_PASSWORD
-      ? sha256Hex(process.env.ADMIN_PASSWORD)
-      : DEFAULT_ADMIN_HASH;
-    if (typeof password === 'string' && timingSafeHexEqual(sha256Hex(password), expectedHash)) {
+    const provided = typeof password === 'string' ? password.trim() : '';
+    const providedHash = provided ? sha256Hex(provided) : '';
+    const matchesDefault = timingSafeHexEqual(providedHash, DEFAULT_ADMIN_HASH);
+    const envPassword = process.env.ADMIN_PASSWORD || '';
+    const matchesEnv =
+      Boolean(envPassword) &&
+      timingSafeHexEqual(providedHash, sha256Hex(envPassword));
+    if (provided && (matchesDefault || matchesEnv)) {
       sessionAuthed = true;
       return res.json({ authenticated: true });
     }

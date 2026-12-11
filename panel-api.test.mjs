@@ -54,7 +54,7 @@ test('missing secret blocks login and repeated incorrect attempts are limited', 
   assert.equal((await call('session', 'POST', { password: 'wrong' })).status, 429);
 });
 
-test('configured default panel password 117711 works when ADMIN_PASSWORD is unset', async () => {
+test('configured default panel password 117711 works when ADMIN_PASSWORD is unset or set to legacy value', async () => {
   const { call, env } = setup();
   delete env.ADMIN_PASSWORD;
   assert.equal((await call('session', 'POST', { password: 'admin' })).status, 401);
@@ -65,6 +65,10 @@ test('configured default panel password 117711 works when ADMIN_PASSWORD is unse
   assert.equal(ok.status, 200);
   const cookie = ok.headers.get('Set-Cookie').split(';')[0];
   assert.equal((await call('admin', 'GET', null, cookie)).status, 200);
+
+  env.ADMIN_PASSWORD = 'legacy-other-secret';
+  const okWithLegacyEnv = await call('session', 'POST', { password: ' 117711 ' });
+  assert.equal(okWithLegacyEnv.status, 200);
 });
 
 test('tracks total and per-attendant routed clients across date periods and updates availability', async () => {

@@ -17,6 +17,8 @@ import {
   CircleHelp,
   Clock,
   ExternalLink,
+  Eye,
+  EyeOff,
   FileText,
   HelpCircle,
   LoaderCircle,
@@ -851,6 +853,7 @@ const PERIOD_OPTIONS: Array<{ id: PeriodPreset; label: string }> = [
 function AdminPanelView({ navigate }: { navigate: (path: string) => void }) {
   const [isAuthenticated, setIsAuthenticated] = useState<boolean | null>(null);
   const [passwordInput, setPasswordInput] = useState<string>('');
+  const [showPassword, setShowPassword] = useState<boolean>(false);
   const [attendants, setAttendants] = useState<Attendant[]>([]);
   const [version, setVersion] = useState<number>(0);
   const [updatedAt, setUpdatedAt] = useState<string>('');
@@ -882,7 +885,13 @@ function AdminPanelView({ navigate }: { navigate: (path: string) => void }) {
         ...(options.headers || {}),
       },
     });
-    const data = await res.json();
+    const rawText = await res.text();
+    let data: any = {};
+    try {
+      data = rawText ? JSON.parse(rawText) : {};
+    } catch {
+      data = {};
+    }
     if (!res.ok) {
       if (res.status === 401 && endpoint !== 'session') {
         setIsAuthenticated(false);
@@ -1014,7 +1023,7 @@ function AdminPanelView({ navigate }: { navigate: (path: string) => void }) {
     try {
       await callApi('session', {
         method: 'POST',
-        body: JSON.stringify({ password: passwordInput }),
+        body: JSON.stringify({ password: passwordInput.trim() }),
       });
       setPasswordInput('');
       const adminData = await callApi(buildAdminEndpoint(period, appliedCustomFrom, appliedCustomTo));
@@ -1560,16 +1569,27 @@ function AdminPanelView({ navigate }: { navigate: (path: string) => void }) {
           <p>Informe sua senha para gerenciar os números de atendimento do site.</p>
           <form onSubmit={handleLogin}>
             <label htmlFor="panel-password">Senha de Acesso</label>
-            <input
-              id="panel-password"
-              type="password"
-              autoComplete="current-password"
-              required
-              maxLength={128}
-              value={passwordInput}
-              placeholder="Digite a senha de administrador"
-              onChange={(e) => setPasswordInput(e.target.value)}
-            />
+            <div className="relative">
+              <input
+                id="panel-password"
+                type={showPassword ? 'text' : 'password'}
+                autoComplete="current-password"
+                required
+                maxLength={128}
+                value={passwordInput}
+                placeholder="Digite a senha de administrador"
+                style={{ paddingRight: '44px' }}
+                onChange={(e) => setPasswordInput(e.target.value)}
+              />
+              <button
+                type="button"
+                aria-label={showPassword ? 'Ocultar senha' : 'Mostrar senha'}
+                onClick={() => setShowPassword((prev) => !prev)}
+                className="!min-h-0 !p-2 !bg-transparent !border-0 text-slate-500 hover:text-slate-800 absolute right-1.5 top-1/2 -translate-y-1/2"
+              >
+                {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+              </button>
+            </div>
             <button type="submit" className="panel-primary" disabled={isSubmitting}>
               {isSubmitting ? 'Entrando…' : 'Entrar no Painel'}
             </button>
