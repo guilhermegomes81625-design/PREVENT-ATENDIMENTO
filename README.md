@@ -11,7 +11,7 @@ Salvar apenas dentro do editor não publica: a alteração precisa chegar à bra
 - Vincular um banco D1 como `DB` nas configurações do Pages. As tabelas são criadas automaticamente e os dados sobrevivem às publicações.
 - Configurar `ADMIN_PASSWORD` como segredo do ambiente de produção. Sem ele, o painel não permite login. Nunca colocar senhas no GitHub ou no código do navegador.
 - Rotas públicas: `/`, `/contato`. Administração: `/painel`.
-- O cadastro inicial inclui somente o número real já usado pelo site: `5511966604328`. Novos atendentes podem ser cadastrados no painel.
+- O cadastro inicial inclui somente o número real já usado pelo site: `5511949283716`. Novos atendentes podem ser cadastrados no painel.
 
 ## Verificação
 

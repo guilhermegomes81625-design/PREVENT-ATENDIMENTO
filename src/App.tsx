@@ -5,7 +5,6 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import {
-  Building2,
   CalendarDays,
   CheckCheck,
   ChevronDown,
@@ -19,10 +18,10 @@ import {
   Lock,
   LockKeyhole,
   LogOut,
+  Mail,
   MapPin,
   MessageCircle,
   Pause,
-  Phone,
   Play,
   Plus,
   Save,
@@ -33,13 +32,6 @@ import {
   Zap,
 } from 'lucide-react';
 import { Attendant, PanelData } from './types.ts';
-import {
-  getStoredData,
-  saveStoredData,
-  getNextActivePhone,
-  checkIsAuthenticated,
-  setAuthenticated,
-} from './storage.ts';
 
 // Logo exclusivo inspirado no conceito de vitalidade, acolhimento e cuidado humano
 function CareBrandLogo({ className = 'w-full h-full' }: { className?: string }) {
@@ -74,7 +66,7 @@ function WhatsAppIcon({ className = 'w-5 h-5' }: { className?: string }) {
 
 // Hook to manage live attendant rotation & WhatsApp redirection
 function useAttendantRouting() {
-  const [phone, setPhone] = useState<string>('5511966604328');
+  const [phone, setPhone] = useState<string>('5511949283716');
   const [routingNotice, setRoutingNotice] = useState<string>('');
   const routingLock = useRef<boolean>(false);
 
@@ -90,8 +82,7 @@ function useAttendantRouting() {
           setPhone('');
         }
       } catch {
-        const fallback = getNextActivePhone();
-        if (isMounted && fallback) setPhone(fallback);
+        // Keep the last known phone while offline.
       }
     };
 
@@ -120,7 +111,7 @@ function useAttendantRouting() {
   };
 
   const contactLabel = phone
-    ? `WhatsApp: +${phone.slice(0, 2)} (${phone.slice(2, 4)}) ${phone.slice(4, 9)}-${phone.slice(9)}`
+    ? `+${phone.slice(0, 2)} (${phone.slice(2, 4)}) ${phone.slice(4, 9)}-${phone.slice(9)}`
     : 'Canal de atendimento';
 
   const routeWhatsApp = async (e: React.MouseEvent<HTMLDivElement>) => {
@@ -144,24 +135,20 @@ function useAttendantRouting() {
 
       setRoutingNotice('Conectando ao canal seguro do WhatsApp…');
 
-      let targetPhone = phone;
-      try {
-        const res = await fetch('/api/route', {
-          method: 'POST',
-          cache: 'no-store',
-          headers: { 'Content-Type': 'application/json' },
-          body: '{}',
-        });
-        const data = await res.json();
-        if (res.ok && data.phone && /^55[1-9]{2}9\d{8}$/.test(data.phone)) {
-          targetPhone = data.phone;
-        } else if (!res.ok) {
-          const fallback = getNextActivePhone();
-          if (fallback) targetPhone = fallback;
-        }
-      } catch {
-        const fallback = getNextActivePhone();
-        if (fallback) targetPhone = fallback;
+      let targetPhone = '';
+      const res = await fetch('/api/route', {
+        method: 'POST',
+        cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}',
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        if (newWin) newWin.close();
+        throw new Error(data.error || 'Atendimento temporariamente indisponível.');
+      }
+      if (data.phone && /^55[1-9]{2}9\d{8}$/.test(data.phone)) {
+        targetPhone = data.phone;
       }
 
       if (!targetPhone) {
@@ -275,8 +262,8 @@ function CustomerCareView({ navigate }: { navigate: (path: string) => void }) {
       a: 'Sim! Caso acesse por um smartphone, o aplicativo do WhatsApp será aberto diretamente. Se estiver pelo computador ou tablet, será aberto o WhatsApp Web ou o app para desktop.',
     },
     {
-      q: 'Quem é a empresa responsável por esta central de atendimento?',
-      a: 'Central de Atendimento ao Cliente, inscrita sob o CNPJ 69.493.842/0001-29, com sede estabelecida na Rua Heloísa Pamplona, 720, Apt 71 Edif Positano, Bairro Fundação, São Caetano do Sul - SP, CEP 09520-310.',
+      q: 'Como posso entrar em contato por outros canais?',
+      a: 'Atendimento registrado sob o CNPJ 34.431.308/0001-03. Além do telefone via WhatsApp, você pode entrar em contato pelo e-mail contato@prevent-atendimento.online.',
     },
   ];
 
@@ -488,55 +475,36 @@ function CustomerCareView({ navigate }: { navigate: (path: string) => void }) {
           </div>
         </div>
 
-        {/* RODAPÉ TRANSPARENTE E CONFORME COM POLÍTICAS */}
+        {/* RODAPÉ */}
         <footer className="google-ads-footer">
-          {/* Card com os Dados Completos da Organização */}
           <div className="company-identity-card">
-            <div className="company-identity-header">
-              <Building2 size={16} />
-              <span>Identificação da Empresa & Dados Cadastrais</span>
-            </div>
-
             <div className="company-identity-grid">
               <div>
-                <span className="company-field-label">Razão Social / Nome da Entidade</span>
-                <span className="company-field-value">Central de Atendimento ao Cliente</span>
+                <span className="company-field-label">CNPJ</span>
+                <span className="company-field-value font-mono">34.431.308/0001-03</span>
               </div>
 
               <div>
-                <span className="company-field-label">Cadastro Nacional da Pessoa Jurídica (CNPJ)</span>
-                <span className="company-field-value font-mono">69.493.842/0001-29</span>
-              </div>
-
-              <div>
-                <span className="company-field-label">Endereço da Organização</span>
-                <p className="mt-0.5 text-slate-700">
-                  Rua Heloísa Pamplona, 720 - Apt 71 Edif Positano<br />
-                  Bairro: Fundação - São Caetano do Sul - SP<br />
-                  CEP: 09520-310 - Brasil
-                </p>
-              </div>
-
-              <div>
-                <span className="company-field-label">Horário de Atendimento</span>
-                <p className="mt-0.5 text-slate-700">
-                  Segunda a Sexta-feira: 08:00 às 18:00 | Sábados: 08:00 às 13:00
-                </p>
-              </div>
-
-              <div>
-                <span className="company-field-label">Central Multirregional & WhatsApp</span>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Roteamento dinâmico entre filiais regionais.
-                </p>
+                <span className="company-field-label">Telefone</span>
                 <a
                   href={buildWhatsAppUrl('Olá! Gostaria de informações de atendimento.')}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="text-emerald-700 font-bold hover:underline inline-flex items-center gap-1 mt-1 text-[13px]"
+                  className="text-emerald-700 font-bold hover:underline inline-flex items-center gap-1.5 mt-0.5 text-[13px]"
                 >
                   <WhatsAppIcon className="w-4 h-4 text-emerald-600 inline" />
                   {contactLabel}
+                </a>
+              </div>
+
+              <div>
+                <span className="company-field-label">E-mail</span>
+                <a
+                  href="mailto:contato@prevent-atendimento.online"
+                  className="text-[#0284c7] font-semibold hover:underline inline-flex items-center gap-1.5 mt-0.5 text-[13px]"
+                >
+                  <Mail className="w-4 h-4 inline" />
+                  contato@prevent-atendimento.online
                 </a>
               </div>
             </div>
@@ -578,7 +546,7 @@ function CustomerCareView({ navigate }: { navigate: (path: string) => void }) {
           </div>
 
           <p className="footer-copyright">
-            © {new Date().getFullYear()} Central de Atendimento ao Cliente • CNPJ 69.493.842/0001-29. Todos os direitos reservados.
+            © {new Date().getFullYear()} • CNPJ 34.431.308/0001-03. Todos os direitos reservados.
           </p>
         </footer>
       </div>
@@ -656,7 +624,7 @@ function CustomerCareView({ navigate }: { navigate: (path: string) => void }) {
 
                 <h3>1. Controlador dos Dados Pessoais</h3>
                 <p>
-                  A Central de Atendimento ao Cliente, sob o CNPJ nº 69.493.842/0001-29, com sede na Rua Heloísa Pamplona, 720, Apt 71 Edif Positano, Fundação, São Caetano do Sul - SP, CEP 09520-310, atua na qualidade de Controladora dos dados pessoais tratados em razão das solicitações de atendimento.
+                  O tratamento dos dados pessoais relacionados a este atendimento é realizado sob o CNPJ nº 34.431.308/0001-03, com contato disponível pelo telefone de atendimento ou pelo e-mail contato@prevent-atendimento.online.
                 </p>
 
                 <h3>2. Coleta Mínima e Finalidade</h3>
@@ -712,7 +680,7 @@ function CustomerCareView({ navigate }: { navigate: (path: string) => void }) {
 
                 <h3>2. Google Tag Manager (GTM)</h3>
                 <p>
-                  Este website implementa o container do Google Tag Manager (ID: GTM-MXF746DN) para o gerenciamento de tags de medição técnica e avaliação da eficácia da página. Nenhuma informação pessoal de identificação direta (PII) é vendida, cedida ou compartilhada com terceiros para fins ilegítimos.
+                  Este website implementa o container do Google Tag Manager (ID: GTM-WS44MS4H) para o gerenciamento de tags de medição técnica e avaliação da eficácia da página. Nenhuma informação pessoal de identificação direta (PII) é vendida, cedida ou compartilhada com terceiros para fins ilegítimos.
                 </p>
 
                 <h3>3. Gestão e Desativação de Cookies</h3>
@@ -772,65 +740,23 @@ function AdminPanelView({ navigate }: { navigate: (path: string) => void }) {
   const [newPhone, setNewPhone] = useState<string>('');
 
   async function callApi(endpoint: string, options: RequestInit = {}) {
-    try {
-      const res = await fetch(`/api/${endpoint}`, {
-        ...options,
-        credentials: 'same-origin',
-        cache: 'no-store',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(options.headers || {}),
-        },
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        if (res.status === 401 && endpoint !== 'session') {
-          setIsAuthenticated(false);
-          setAuthenticated(false);
-        }
-        throw new Error(data.error || 'Não foi possível concluir.');
+    const res = await fetch(`/api/${endpoint}`, {
+      ...options,
+      credentials: 'same-origin',
+      cache: 'no-store',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(options.headers || {}),
+      },
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      if (res.status === 401 && endpoint !== 'session') {
+        setIsAuthenticated(false);
       }
-      return data;
-    } catch (err: any) {
-      if (endpoint === 'session') {
-        if (options.method === 'POST') {
-          const body = JSON.parse(options.body as string);
-          if (
-            body.password === 'admin' ||
-            body.password === 'admin123' ||
-            body.password === 'prevent' ||
-            body.password === 'prevent2026' ||
-            body.password === '69493842'
-          ) {
-            setAuthenticated(true);
-            return { authenticated: true };
-          }
-          throw new Error('Senha incorreta.');
-        }
-        if (options.method === 'DELETE') {
-          setAuthenticated(false);
-          return { authenticated: false };
-        }
-        return { authenticated: checkIsAuthenticated() };
-      }
-
-      if (endpoint === 'admin') {
-        if (options.method === 'PUT') {
-          const body = JSON.parse(options.body as string);
-          const current = getStoredData();
-          const updated: PanelData = {
-            attendants: body.attendants,
-            version: current.version + 1,
-            updatedAt: new Date().toISOString(),
-          };
-          saveStoredData(updated);
-          return updated;
-        }
-        return getStoredData();
-      }
-
-      throw err;
+      throw new Error(data.error || 'Não foi possível concluir.');
     }
+    return data;
   }
 
   function applyLoadedData(data: PanelData) {
@@ -851,12 +777,8 @@ function AdminPanelView({ navigate }: { navigate: (path: string) => void }) {
         }
       })
       .catch((err) => {
-        setIsAuthenticated(checkIsAuthenticated());
-        if (checkIsAuthenticated()) {
-          applyLoadedData(getStoredData());
-        } else {
-          setErrorMessage(err.message);
-        }
+        setIsAuthenticated(false);
+        setErrorMessage(err.message);
       });
   }, []);
 
@@ -891,7 +813,6 @@ function AdminPanelView({ navigate }: { navigate: (path: string) => void }) {
       const adminData = await callApi('admin');
       applyLoadedData(adminData);
       setIsAuthenticated(true);
-      setAuthenticated(true);
     } catch (err: any) {
       setErrorMessage(err.message);
     } finally {
@@ -909,7 +830,6 @@ function AdminPanelView({ navigate }: { navigate: (path: string) => void }) {
         body: JSON.stringify({ attendants, version }),
       });
       applyLoadedData(savedData);
-      saveStoredData(savedData);
       setSuccessMessage('Salvo com sucesso! A nova lista de atendentes e filiais já está em vigor.');
     } catch (err: any) {
       setErrorMessage(err.message);
@@ -924,7 +844,7 @@ function AdminPanelView({ navigate }: { navigate: (path: string) => void }) {
     const formatted = rawDigits.length === 11 ? '55' + rawDigits : rawDigits;
 
     if (!/^55[1-9]{2}9\d{8}$/.test(formatted)) {
-      setErrorMessage('Informe 55 + DDD + celular, por exemplo: 5511966604328.');
+      setErrorMessage('Informe 55 + DDD + celular, por exemplo: 5511949283716.');
       return;
     }
 
@@ -958,7 +878,6 @@ function AdminPanelView({ navigate }: { navigate: (path: string) => void }) {
         await callApi('session', { method: 'DELETE' });
         setAttendants([]);
         setIsAuthenticated(false);
-        setAuthenticated(false);
         setHasUnsavedChanges(false);
         setSuccessMessage('');
       } catch (err: any) {
@@ -1120,7 +1039,7 @@ function AdminPanelView({ navigate }: { navigate: (path: string) => void }) {
                 WhatsApp com DDD (somente números)
                 <input
                   id="attendant-phone"
-                  placeholder="5511966604328"
+                  placeholder="5511949283716"
                   inputMode="tel"
                   value={newPhone}
                   required

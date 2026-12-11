@@ -15,9 +15,7 @@ async function startServer() {
   // In-memory data store for the server instance
   let attendantsData = {
     attendants: [
-      { id: 'att-1', name: 'Atendimento Geral', phone: '5511966604328', active: true },
-      { id: 'att-2', name: 'Central de Agendamento', phone: '5511977771234', active: true },
-      { id: 'att-3', name: 'Suporte & Dúvidas', phone: '5511988885678', active: true },
+      { id: 'att-1', name: 'Atendimento Geral', phone: '5511949283716', active: true },
     ],
     version: 1,
     updatedAt: new Date().toISOString(),

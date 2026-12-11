@@ -1,6 +1,6 @@
 import { Attendant, PanelData } from './types.ts';
 
-const STORAGE_KEY = 'central_atendimento_data_v2';
+const STORAGE_KEY = 'central_atendimento_data_v3';
 const ROTATION_KEY = 'central_atendimento_rotation_idx';
 const SESSION_KEY = 'central_atendimento_auth_session';
 
@@ -8,7 +8,7 @@ const DEFAULT_ATTENDANTS: Attendant[] = [
   {
     id: 'att-1',
     name: 'Atendimento Geral',
-    phone: '5511966604328',
+    phone: '5511949283716',
     active: true,
   },
 ];

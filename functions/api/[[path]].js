@@ -1,4 +1,4 @@
-const initial = [{ id: 'att-1', name: 'Atendimento Geral', phone: '5511966604328', active: true }];
+const initial = [{ id: 'att-1', name: 'Atendimento Geral', phone: '5511949283716', active: true }];
 const headers = { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
 const json = (data, status = 200, extra = {}) => new Response(JSON.stringify(data), { status, headers: { ...headers, ...extra } });
 const hash = async (value) => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value))), b => b.toString(16).padStart(2, '0')).join('');
