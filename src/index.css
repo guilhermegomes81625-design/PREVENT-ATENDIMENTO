@@ -326,6 +326,12 @@
   transform: translateY(0);
 }
 
+.whatsapp-action-btn *,
+.department-option-row *,
+.whatsapp-footer-link * {
+  pointer-events: none;
+}
+
 .whatsapp-action-caption {
   text-align: center;
   color: #64748b;

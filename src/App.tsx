@@ -112,7 +112,7 @@ function WhatsAppIcon({ className = 'w-5 h-5' }: { className?: string }) {
 }
 
 // Hook to manage live attendant rotation & WhatsApp redirection
-function useAttendantRouting() {
+function useAttendantRouting(wrapperRef: React.RefObject<HTMLDivElement | null>) {
   const [phone, setPhone] = useState<string>('5511949283716');
   const [routingNotice, setRoutingNotice] = useState<string>('');
   const routingLock = useRef<boolean>(false);
@@ -173,75 +173,122 @@ function useAttendantRouting() {
     return () => clearTimeout(timer);
   }, [routingNotice]);
 
+  useEffect(() => {
+    // Attach on window in the bubble phase so document-level GTM listeners
+    // (gtm.click / gtm.linkClick) observe the real <a href="https://wa.me/...">
+    // click BEFORE e.preventDefault() cancels stale navigation.
+    const handleNativeWhatsAppClick = async (e: MouseEvent) => {
+      const container = wrapperRef.current;
+      if (!container) return;
+      const target = (e.target instanceof Element ? e.target : null)?.closest('a[href]');
+      if (!target || !container.contains(target)) return;
+
+      const anchor = target as HTMLAnchorElement;
+      let url: URL;
+      try {
+        url = new URL(anchor.href);
+      } catch {
+        return;
+      }
+      if (url.hostname !== 'wa.me') return;
+      if (e.button !== 0 && e.button !== 1) return;
+      if (routingLock.current) {
+        e.preventDefault();
+        return;
+      }
+
+      e.preventDefault();
+      routingLock.current = true;
+
+      try {
+        const message = url.searchParams.get('text') || '';
+        const isNewTab =
+          e.button === 1 || e.ctrlKey || e.metaKey || e.shiftKey || anchor.target === '_blank';
+        const newWin = isNewTab ? window.open('about:blank', '_blank') : null;
+        if (newWin) newWin.opener = null;
+
+        setRoutingNotice('Conectando ao canal seguro do WhatsApp…');
+
+        let targetPhone = '';
+        const res = await fetch('/api/route', {
+          method: 'POST',
+          cache: 'no-store',
+          headers: { 'Content-Type': 'application/json' },
+          body: '{}',
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          if (newWin) newWin.close();
+          throw new Error(data.error || 'Atendimento temporariamente indisponível.');
+        }
+        if (data.phone && isValidBrPhone(data.phone)) {
+          targetPhone = data.phone;
+          setPhone(targetPhone);
+        }
+
+        if (!targetPhone) {
+          if (newWin) newWin.close();
+          throw new Error('Nenhum atendente disponível no momento. Tente novamente em instantes.');
+        }
+
+        const finalUrl = `https://wa.me/${targetPhone}?text=${encodeURIComponent(message)}`;
+        anchor.href = finalUrl;
+
+        const win = window as Window & {
+          dataLayer?: Array<Record<string, unknown>>;
+          gtag?: (...args: unknown[]) => void;
+        };
+        win.dataLayer = win.dataLayer || [];
+        win.dataLayer.push({
+          event: 'whatsapp_click',
+          click_url: finalUrl,
+          link_url: finalUrl,
+          link_domain: 'wa.me',
+          wa_phone: targetPhone,
+          attendant_name: data.name || '',
+        });
+        if (typeof win.gtag === 'function') {
+          win.gtag('event', 'whatsapp_click', {
+            link_url: finalUrl,
+            link_domain: 'wa.me',
+            outbound: true,
+          });
+        }
+
+        if (newWin) {
+          newWin.location.replace(finalUrl);
+        } else {
+          window.location.assign(finalUrl);
+        }
+        setRoutingNotice('');
+      } catch (err: any) {
+        setRoutingNotice(err.message || 'Não foi possível conectar. Tente novamente.');
+      } finally {
+        routingLock.current = false;
+      }
+    };
+
+    window.addEventListener('click', handleNativeWhatsAppClick, false);
+    window.addEventListener('auxclick', handleNativeWhatsAppClick, false);
+    return () => {
+      window.removeEventListener('click', handleNativeWhatsAppClick, false);
+      window.removeEventListener('auxclick', handleNativeWhatsAppClick, false);
+    };
+  }, [wrapperRef]);
+
   const buildWhatsAppUrl = (text: string) => {
     return phone ? `https://wa.me/${phone}?text=${encodeURIComponent(text)}` : undefined;
   };
 
   const contactLabel = phone ? formatBrPhone(phone) : 'Atendimento temporariamente pausado';
 
-  const routeWhatsApp = async (e: React.MouseEvent<HTMLDivElement>) => {
-    const target = (e.target instanceof Element ? e.target : null)?.closest('a[href]');
-    if (!target || !e.currentTarget.contains(target)) return;
-
-    try {
-      const url = new URL((target as HTMLAnchorElement).href);
-      if (url.hostname !== 'wa.me') return;
-      if (e.button !== 0 && e.button !== 1) return;
-      if (routingLock.current) return;
-
-      e.preventDefault();
-      routingLock.current = true;
-
-      const message = url.searchParams.get('text') || '';
-      const isNewTab =
-        e.button === 1 || e.ctrlKey || e.metaKey || e.shiftKey || (target as HTMLAnchorElement).target === '_blank';
-      const newWin = isNewTab ? window.open('about:blank', '_blank') : null;
-      if (newWin) newWin.opener = null;
-
-      setRoutingNotice('Conectando ao canal seguro do WhatsApp…');
-
-      let targetPhone = '';
-      const res = await fetch('/api/route', {
-        method: 'POST',
-        cache: 'no-store',
-        headers: { 'Content-Type': 'application/json' },
-        body: '{}',
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        if (newWin) newWin.close();
-        throw new Error(data.error || 'Atendimento temporariamente indisponível.');
-      }
-      if (data.phone && isValidBrPhone(data.phone)) {
-        targetPhone = data.phone;
-        setPhone(targetPhone);
-      }
-
-      if (!targetPhone) {
-        if (newWin) newWin.close();
-        throw new Error('Nenhum atendente disponível no momento. Tente novamente em instantes.');
-      }
-
-      const finalUrl = `https://wa.me/${targetPhone}?text=${encodeURIComponent(message)}`;
-      if (newWin) {
-        newWin.location.replace(finalUrl);
-      } else {
-        window.location.assign(finalUrl);
-      }
-      setRoutingNotice('');
-    } catch (err: any) {
-      setRoutingNotice(err.message || 'Não foi possível conectar. Tente novamente.');
-    } finally {
-      routingLock.current = false;
-    }
-  };
-
-  return { phone, buildWhatsAppUrl, contactLabel, routeWhatsApp, routingNotice };
+  return { phone, buildWhatsAppUrl, contactLabel, routingNotice };
 }
 
 // Unified Customer Care Portal
 function CustomerCareView({ navigate }: { navigate: (path: string) => void }) {
-  const { phone, buildWhatsAppUrl, contactLabel, routeWhatsApp, routingNotice } = useAttendantRouting();
+  const wrapperRef = useRef<HTMLDivElement>(null);
+  const { buildWhatsAppUrl, contactLabel, routingNotice } = useAttendantRouting(wrapperRef);
   const [chatStep, setChatStep] = useState<number>(0);
   const [openFaq, setOpenFaq] = useState<number | null>(null);
   const [activePolicyTab, setActivePolicyTab] = useState<'privacidade' | 'termos' | 'cookies' | 'prazos'>('privacidade');
@@ -334,7 +381,7 @@ function CustomerCareView({ navigate }: { navigate: (path: string) => void }) {
   ];
 
   return (
-    <div onClick={routeWhatsApp} onAuxClick={routeWhatsApp} className="central-page-wrapper">
+    <div ref={wrapperRef} className="central-page-wrapper">
       {routingNotice && (
         <div className="routing-notice" role="status">
           {routingNotice}
@@ -556,7 +603,7 @@ function CustomerCareView({ navigate }: { navigate: (path: string) => void }) {
                   href={buildWhatsAppUrl('Olá! Gostaria de informações de atendimento.')}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="text-emerald-700 font-bold hover:underline inline-flex items-center gap-1.5 mt-0.5 text-[13px]"
+                  className="whatsapp-footer-link text-emerald-700 font-bold hover:underline inline-flex items-center gap-1.5 mt-0.5 text-[13px]"
                 >
                   <WhatsAppIcon className="w-4 h-4 text-emerald-600 inline" />
                   {contactLabel}
