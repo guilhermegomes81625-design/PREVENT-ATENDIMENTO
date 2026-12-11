@@ -52,3 +52,16 @@ test('missing secret blocks login and repeated incorrect attempts are limited', 
   for (let i = 0; i < 10; i++) assert.equal((await call('session', 'POST', { password: 'wrong' })).status, 401);
   assert.equal((await call('session', 'POST', { password: 'wrong' })).status, 429);
 });
+
+test('configured default panel password 117711 works when ADMIN_PASSWORD is unset', async () => {
+  const { call, env } = setup();
+  delete env.ADMIN_PASSWORD;
+  assert.equal((await call('session', 'POST', { password: 'admin' })).status, 401);
+  assert.equal((await call('session', 'POST', { password: 'admin123' })).status, 401);
+  assert.equal((await call('session', 'POST', { password: 'prevent' })).status, 401);
+  assert.equal((await call('session', 'POST', { password: 'prevent2026' })).status, 401);
+  const ok = await call('session', 'POST', { password: '117711' });
+  assert.equal(ok.status, 200);
+  const cookie = ok.headers.get('Set-Cookie').split(';')[0];
+  assert.equal((await call('admin', 'GET', null, cookie)).status, 200);
+});

@@ -1,10 +1,23 @@
 import express from 'express';
 import { createServer as createViteServer } from 'vite';
+import crypto from 'node:crypto';
 import path from 'path';
 import { fileURLToPath } from 'url';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+
+const DEFAULT_ADMIN_HASH = '84f691457513aaee9eecb3ea5677f28f194e469b5ad7d5374008b6477c361466';
+
+function sha256Hex(value: string): string {
+  return crypto.createHash('sha256').update(value, 'utf8').digest('hex');
+}
+
+function timingSafeHexEqual(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, 'hex');
+  const bufB = Buffer.from(b, 'hex');
+  return bufA.length === bufB.length && crypto.timingSafeEqual(bufA, bufB);
+}
 
 async function startServer() {
   const app = express();
@@ -50,17 +63,14 @@ async function startServer() {
 
   app.post('/api/session', (req, res) => {
     const { password } = req.body || {};
-    // Accept "admin", "admin123", "prevent", or "prevent2026"
-    if (
-      password === 'admin' ||
-      password === 'admin123' ||
-      password === 'prevent' ||
-      password === 'prevent2026'
-    ) {
+    const expectedHash = process.env.ADMIN_PASSWORD
+      ? sha256Hex(process.env.ADMIN_PASSWORD)
+      : DEFAULT_ADMIN_HASH;
+    if (typeof password === 'string' && timingSafeHexEqual(sha256Hex(password), expectedHash)) {
       sessionAuthed = true;
       return res.json({ authenticated: true });
     }
-    return res.status(401).json({ error: 'Senha incorreta. Tente "admin" ou "admin123".' });
+    return res.status(401).json({ error: 'Senha incorreta.' });
   });
 
   app.delete('/api/session', (_req, res) => {
