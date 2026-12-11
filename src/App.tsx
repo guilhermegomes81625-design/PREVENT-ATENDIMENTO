@@ -3,8 +3,12 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
+  ArrowDown,
+  ArrowUp,
+  BarChart3,
+  Calendar,
   CalendarDays,
   CheckCheck,
   ChevronDown,
@@ -12,6 +16,7 @@ import {
   CircleCheck,
   CircleHelp,
   Clock,
+  ExternalLink,
   FileText,
   HelpCircle,
   LoaderCircle,
@@ -24,14 +29,56 @@ import {
   Pause,
   Play,
   Plus,
+  RefreshCw,
   Save,
   ShieldCheck,
   Trash2,
+  UserCheck,
   Users,
   X,
   Zap,
 } from 'lucide-react';
-import { Attendant, PanelData } from './types.ts';
+import { Attendant, PanelData, PanelStats, PeriodPreset } from './types.ts';
+
+const SYNC_CHANNEL = 'central_atendimento_sync';
+const SYNC_STORAGE_KEY = 'central_atendimento_sync_ts';
+
+function normalizeBrPhone(raw: string): string {
+  const digits = raw.replace(/\D/g, '');
+  if (digits.length === 10 || digits.length === 11) {
+    return `55${digits}`;
+  }
+  return digits;
+}
+
+function isValidBrPhone(phone: string): boolean {
+  return /^55[1-9]{2}\d{8,9}$/.test(phone);
+}
+
+function formatBrPhone(phone: string): string {
+  if (!phone) return '';
+  if (phone.length === 13) {
+    return `+${phone.slice(0, 2)} (${phone.slice(2, 4)}) ${phone.slice(4, 9)}-${phone.slice(9)}`;
+  }
+  if (phone.length === 12) {
+    return `+${phone.slice(0, 2)} (${phone.slice(2, 4)}) ${phone.slice(4, 8)}-${phone.slice(8)}`;
+  }
+  return phone;
+}
+
+function getTodayBrt(): string {
+  try {
+    return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date());
+  } catch {
+    return new Date().toISOString().slice(0, 10);
+  }
+}
+
+function formatDayBr(dayStr: string): string {
+  const parts = dayStr.split('-');
+  if (parts.length !== 3) return dayStr;
+  return `${parts[2]}/${parts[1]}/${parts[0]}`;
+}
 
 // Logo exclusivo inspirado no conceito de vitalidade, acolhimento e cuidado humano
 function CareBrandLogo({ className = 'w-full h-full' }: { className?: string }) {
@@ -87,16 +134,36 @@ function useAttendantRouting() {
     };
 
     fetchAvailability();
-    const interval = setInterval(fetchAvailability, 15000);
+    const interval = setInterval(fetchAvailability, 5000);
     const onVisibility = () => {
       if (!document.hidden) fetchAvailability();
     };
+    const onFocus = () => fetchAvailability();
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === SYNC_STORAGE_KEY) fetchAvailability();
+    };
+
+    let channel: BroadcastChannel | null = null;
+    try {
+      if (typeof BroadcastChannel !== 'undefined') {
+        channel = new BroadcastChannel(SYNC_CHANNEL);
+        channel.onmessage = () => fetchAvailability();
+      }
+    } catch {
+      // BroadcastChannel unavailable in strict context.
+    }
+
     document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('focus', onFocus);
+    window.addEventListener('storage', onStorage);
 
     return () => {
       isMounted = false;
       clearInterval(interval);
       document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('focus', onFocus);
+      window.removeEventListener('storage', onStorage);
+      channel?.close();
     };
   }, []);
 
@@ -110,9 +177,7 @@ function useAttendantRouting() {
     return phone ? `https://wa.me/${phone}?text=${encodeURIComponent(text)}` : undefined;
   };
 
-  const contactLabel = phone
-    ? `+${phone.slice(0, 2)} (${phone.slice(2, 4)}) ${phone.slice(4, 9)}-${phone.slice(9)}`
-    : 'Canal de atendimento';
+  const contactLabel = phone ? formatBrPhone(phone) : 'Atendimento temporariamente pausado';
 
   const routeWhatsApp = async (e: React.MouseEvent<HTMLDivElement>) => {
     const target = (e.target instanceof Element ? e.target : null)?.closest('a[href]');
@@ -147,8 +212,9 @@ function useAttendantRouting() {
         if (newWin) newWin.close();
         throw new Error(data.error || 'Atendimento temporariamente indisponível.');
       }
-      if (data.phone && /^55[1-9]{2}9\d{8}$/.test(data.phone)) {
+      if (data.phone && isValidBrPhone(data.phone)) {
         targetPhone = data.phone;
+        setPhone(targetPhone);
       }
 
       if (!targetPhone) {
@@ -725,6 +791,15 @@ function CustomerCareView({ navigate }: { navigate: (path: string) => void }) {
   );
 }
 
+const PERIOD_OPTIONS: Array<{ id: PeriodPreset; label: string }> = [
+  { id: 'today', label: 'Hoje' },
+  { id: 'yesterday', label: 'Ontem' },
+  { id: '7d', label: '7 dias' },
+  { id: '15d', label: '15 dias' },
+  { id: '30d', label: '30 dias' },
+  { id: 'custom', label: 'Personalizado' },
+];
+
 // Admin Panel View (/painel)
 function AdminPanelView({ navigate }: { navigate: (path: string) => void }) {
   const [isAuthenticated, setIsAuthenticated] = useState<boolean | null>(null);
@@ -732,14 +807,25 @@ function AdminPanelView({ navigate }: { navigate: (path: string) => void }) {
   const [attendants, setAttendants] = useState<Attendant[]>([]);
   const [version, setVersion] = useState<number>(0);
   const [updatedAt, setUpdatedAt] = useState<string>('');
+  const [stats, setStats] = useState<PanelStats | null>(null);
+  const [period, setPeriod] = useState<PeriodPreset>('today');
+  const [customFrom, setCustomFrom] = useState<string>(() => getTodayBrt());
+  const [customTo, setCustomTo] = useState<string>(() => getTodayBrt());
+  const [appliedCustomFrom, setAppliedCustomFrom] = useState<string>(() => getTodayBrt());
+  const [appliedCustomTo, setAppliedCustomTo] = useState<string>(() => getTodayBrt());
+  const [liveHomePhone, setLiveHomePhone] = useState<string>('');
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
+  const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string>('');
   const [successMessage, setSuccessMessage] = useState<string>('');
   const [newName, setNewName] = useState<string>('');
   const [newPhone, setNewPhone] = useState<string>('');
 
-  async function callApi(endpoint: string, options: RequestInit = {}) {
+  const hasUnsavedRef = useRef<boolean>(false);
+  hasUnsavedRef.current = hasUnsavedChanges;
+
+  const callApi = useCallback(async (endpoint: string, options: RequestInit = {}) => {
     const res = await fetch(`/api/${endpoint}`, {
       ...options,
       credentials: 'same-origin',
@@ -757,14 +843,62 @@ function AdminPanelView({ navigate }: { navigate: (path: string) => void }) {
       throw new Error(data.error || 'Não foi possível concluir.');
     }
     return data;
+  }, []);
+
+  const fetchLiveHomePhone = useCallback(async () => {
+    try {
+      const res = await fetch('/api/availability', { cache: 'no-store' });
+      if (res.ok) {
+        const d = await res.json();
+        setLiveHomePhone(d.phone || '');
+      } else {
+        setLiveHomePhone('');
+      }
+    } catch {
+      // Ignore temporary network errors.
+    }
+  }, []);
+
+  const buildAdminEndpoint = useCallback((p: PeriodPreset, from: string, to: string) => {
+    if (p === 'custom') {
+      return `admin?period=custom&from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`;
+    }
+    return `admin?period=${p}`;
+  }, []);
+
+  function applyLoadedData(data: PanelData, updateList = true) {
+    if (updateList) {
+      setAttendants(data.attendants);
+      setVersion(data.version);
+      setUpdatedAt(data.updatedAt);
+      setHasUnsavedChanges(false);
+    }
+    if (data.stats) {
+      setStats(data.stats);
+    }
   }
 
-  function applyLoadedData(data: PanelData) {
-    setAttendants(data.attendants);
-    setVersion(data.version);
-    setUpdatedAt(data.updatedAt);
-    setHasUnsavedChanges(false);
-  }
+  const refreshAdmin = useCallback(
+    async (
+      p: PeriodPreset = period,
+      from: string = appliedCustomFrom,
+      to: string = appliedCustomTo,
+      forceListUpdate = false
+    ) => {
+      setIsRefreshing(true);
+      try {
+        const adminData: PanelData = await callApi(buildAdminEndpoint(p, from, to));
+        const shouldUpdateList = forceListUpdate || !hasUnsavedRef.current;
+        applyLoadedData(adminData, shouldUpdateList);
+        await fetchLiveHomePhone();
+      } catch (err: any) {
+        setErrorMessage(err.message);
+      } finally {
+        setIsRefreshing(false);
+      }
+    },
+    [appliedCustomFrom, appliedCustomTo, buildAdminEndpoint, callApi, fetchLiveHomePhone, period]
+  );
 
   useEffect(() => {
     document.title = 'Painel de Atendentes & Filiais | Central de Atendimento';
@@ -772,15 +906,24 @@ function AdminPanelView({ navigate }: { navigate: (path: string) => void }) {
       .then(async (session) => {
         setIsAuthenticated(session.authenticated);
         if (session.authenticated) {
-          const adminData = await callApi('admin');
-          applyLoadedData(adminData);
+          const adminData: PanelData = await callApi(buildAdminEndpoint('today', appliedCustomFrom, appliedCustomTo));
+          applyLoadedData(adminData, true);
+          await fetchLiveHomePhone();
         }
       })
       .catch((err) => {
         setIsAuthenticated(false);
         setErrorMessage(err.message);
       });
-  }, []);
+  }, [appliedCustomFrom, appliedCustomTo, buildAdminEndpoint, callApi, fetchLiveHomePhone]);
+
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    const timer = setInterval(() => {
+      refreshAdmin(period, appliedCustomFrom, appliedCustomTo, false);
+    }, 10000);
+    return () => clearInterval(timer);
+  }, [appliedCustomFrom, appliedCustomTo, isAuthenticated, period, refreshAdmin]);
 
   useEffect(() => {
     const handleBeforeUnload = (e: BeforeUnloadEvent) => {
@@ -800,6 +943,23 @@ function AdminPanelView({ navigate }: { navigate: (path: string) => void }) {
     setSuccessMessage('');
   };
 
+  const broadcastSiteSync = () => {
+    try {
+      localStorage.setItem(SYNC_STORAGE_KEY, String(Date.now()));
+    } catch {
+      // Ignore storage errors.
+    }
+    try {
+      if (typeof BroadcastChannel !== 'undefined') {
+        const ch = new BroadcastChannel(SYNC_CHANNEL);
+        ch.postMessage({ type: 'attendants-updated', at: Date.now() });
+        ch.close();
+      }
+    } catch {
+      // Ignore BroadcastChannel errors.
+    }
+  };
+
   async function handleLogin(e: React.FormEvent) {
     e.preventDefault();
     setIsSubmitting(true);
@@ -810,9 +970,10 @@ function AdminPanelView({ navigate }: { navigate: (path: string) => void }) {
         body: JSON.stringify({ password: passwordInput }),
       });
       setPasswordInput('');
-      const adminData = await callApi('admin');
-      applyLoadedData(adminData);
+      const adminData = await callApi(buildAdminEndpoint(period, appliedCustomFrom, appliedCustomTo));
+      applyLoadedData(adminData, true);
       setIsAuthenticated(true);
+      await fetchLiveHomePhone();
     } catch (err: any) {
       setErrorMessage(err.message);
     } finally {
@@ -821,16 +982,39 @@ function AdminPanelView({ navigate }: { navigate: (path: string) => void }) {
   }
 
   async function handleSave() {
+    const normalized = attendants.map((a) => ({
+      ...a,
+      name: a.name.trim(),
+      phone: normalizeBrPhone(a.phone),
+    }));
+
+    const emptyName = normalized.find((a) => !a.name);
+    if (emptyName) {
+      setErrorMessage('Informe a identificação de todos os atendentes antes de salvar.');
+      return;
+    }
+
+    const invalidPhone = normalized.find((a) => !isValidBrPhone(a.phone));
+    if (invalidPhone) {
+      setErrorMessage(`Número inválido para "${invalidPhone.name}". Informe 55 + DDD + número (ex.: 5511910810467).`);
+      return;
+    }
+
     setIsSubmitting(true);
     setErrorMessage('');
     setSuccessMessage('');
     try {
-      const savedData = await callApi('admin', {
+      const savedData: PanelData = await callApi('admin', {
         method: 'PUT',
-        body: JSON.stringify({ attendants, version }),
+        body: JSON.stringify({ attendants: normalized, version }),
       });
-      applyLoadedData(savedData);
-      setSuccessMessage('Salvo com sucesso! A nova lista de atendentes e filiais já está em vigor.');
+      setAttendants(savedData.attendants);
+      setVersion(savedData.version);
+      setUpdatedAt(savedData.updatedAt);
+      setHasUnsavedChanges(false);
+      await refreshAdmin(period, appliedCustomFrom, appliedCustomTo, true);
+      broadcastSiteSync();
+      setSuccessMessage('Salvo com sucesso! Os números e o rodízio já estão atualizados na página inicial do site.');
     } catch (err: any) {
       setErrorMessage(err.message);
     } finally {
@@ -840,16 +1024,15 @@ function AdminPanelView({ navigate }: { navigate: (path: string) => void }) {
 
   function handleAddAttendant(e: React.FormEvent) {
     e.preventDefault();
-    const rawDigits = newPhone.replace(/\D/g, '');
-    const formatted = rawDigits.length === 11 ? '55' + rawDigits : rawDigits;
+    const formatted = normalizeBrPhone(newPhone);
 
-    if (!/^55[1-9]{2}9\d{8}$/.test(formatted)) {
-      setErrorMessage('Informe 55 + DDD + celular, por exemplo: 5511949283716.');
+    if (!isValidBrPhone(formatted)) {
+      setErrorMessage('Informe 55 + DDD + número, por exemplo: 5511910810467.');
       return;
     }
 
-    if (attendants.some((a) => a.phone === formatted)) {
-      setErrorMessage('Esse número já foi cadastrado.');
+    if (attendants.some((a) => normalizeBrPhone(a.phone) === formatted)) {
+      setErrorMessage('Esse número já foi cadastrado na lista.');
       return;
     }
 
@@ -871,12 +1054,41 @@ function AdminPanelView({ navigate }: { navigate: (path: string) => void }) {
     setNewPhone('');
   }
 
+  function moveAttendant(index: number, direction: -1 | 1) {
+    const targetIndex = index + direction;
+    if (targetIndex < 0 || targetIndex >= attendants.length) return;
+    const copy = [...attendants];
+    const [item] = copy.splice(index, 1);
+    copy.splice(targetIndex, 0, item);
+    updateAttendantsList(copy);
+  }
+
+  async function handlePeriodSelect(nextPeriod: PeriodPreset) {
+    setPeriod(nextPeriod);
+    if (nextPeriod !== 'custom') {
+      await refreshAdmin(nextPeriod, appliedCustomFrom, appliedCustomTo, false);
+    }
+  }
+
+  async function handleApplyCustomPeriod(e: React.FormEvent) {
+    e.preventDefault();
+    if (!customFrom || !customTo) return;
+    const [from, to] = customFrom <= customTo ? [customFrom, customTo] : [customTo, customFrom];
+    setCustomFrom(from);
+    setCustomTo(to);
+    setAppliedCustomFrom(from);
+    setAppliedCustomTo(to);
+    setPeriod('custom');
+    await refreshAdmin('custom', from, to, false);
+  }
+
   async function handleLogout() {
     if (!hasUnsavedChanges || window.confirm('Há alterações não salvas. Deseja sair sem salvar?')) {
       setIsSubmitting(true);
       try {
         await callApi('session', { method: 'DELETE' });
         setAttendants([]);
+        setStats(null);
         setIsAuthenticated(false);
         setHasUnsavedChanges(false);
         setSuccessMessage('');
@@ -899,6 +1111,16 @@ function AdminPanelView({ navigate }: { navigate: (path: string) => void }) {
     );
   }
 
+  const activeCount = attendants.filter((a) => a.active).length;
+  const pausedCount = attendants.length - activeCount;
+  const totalRouted = stats?.totalRouted ?? 0;
+  const activePeriodLabel = PERIOD_OPTIONS.find((o) => o.id === period)?.label || 'Hoje';
+  const periodRangeDisplay = stats
+    ? stats.from === stats.to
+      ? formatDayBr(stats.from)
+      : `${formatDayBr(stats.from)} até ${formatDayBr(stats.to)}`
+    : '';
+
   return (
     <main className="panel-shell">
       {isAuthenticated ? (
@@ -909,40 +1131,147 @@ function AdminPanelView({ navigate }: { navigate: (path: string) => void }) {
                 <ShieldCheck size={20} /> CENTRAL DE ATENDIMENTO
               </div>
               <h1>Painel de Atendentes & Filiais</h1>
-              <p>Gerencie os números de WhatsApp e equipes que recebem os contatos originados no site.</p>
+              <p>Altere números em tempo real, acompanhe clientes enviados por período e controle o rodízio.</p>
             </div>
-            <button className="panel-secondary" onClick={handleLogout} disabled={isSubmitting}>
-              <LogOut size={16} /> Sair
-            </button>
+            <div className="panel-header-actions">
+              <a
+                href="/"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="panel-link-btn"
+              >
+                <ExternalLink size={15} /> Abrir Site
+              </a>
+              <button
+                type="button"
+                className="panel-secondary"
+                onClick={() => refreshAdmin(period, appliedCustomFrom, appliedCustomTo, false)}
+                disabled={isSubmitting || isRefreshing}
+              >
+                <RefreshCw size={15} className={isRefreshing ? 'panel-spin' : ''} /> Atualizar
+              </button>
+              <button type="button" className="panel-secondary" onClick={handleLogout} disabled={isSubmitting}>
+                <LogOut size={16} /> Sair
+              </button>
+            </div>
           </header>
 
+          {/* INDICADOR EM TEMPO REAL DO NÚMERO NA HOME */}
+          <div className="panel-live-strip">
+            <div className="panel-live-info">
+              <span className={`panel-live-dot ${liveHomePhone ? '' : 'paused'}`} />
+              <span>
+                <strong>Página Inicial (Home) agora:</strong>{' '}
+                {liveHomePhone ? formatBrPhone(liveHomePhone) : 'Nenhum atendente ativo no momento'}
+              </span>
+            </div>
+            <span className="panel-period-range-text">
+              {hasUnsavedChanges
+                ? 'Clique em "Salvar Alterações" para aplicar no site'
+                : 'Sincronizado em tempo real com a Home'}
+            </span>
+          </div>
+
+          {/* SELETOR DE PERÍODO PARA MÉTRICAS */}
+          <section className="panel-period-bar" aria-label="Filtro de período dos atendimentos">
+            <div className="panel-period-top">
+              <div className="panel-period-label">
+                <Calendar size={16} className="text-[#0284c7]" />
+                <span>Período dos clientes direcionados: {activePeriodLabel}</span>
+              </div>
+              {periodRangeDisplay && (
+                <span className="panel-period-range-text">Exibindo dados de {periodRangeDisplay}</span>
+              )}
+            </div>
+
+            <div className="panel-period-pills">
+              {PERIOD_OPTIONS.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  className={`panel-period-btn ${period === opt.id ? 'active' : ''}`}
+                  onClick={() => handlePeriodSelect(opt.id)}
+                  disabled={isRefreshing}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+
+            {period === 'custom' && (
+              <form className="panel-custom-range" onSubmit={handleApplyCustomPeriod}>
+                <label>
+                  Data inicial
+                  <input
+                    type="date"
+                    value={customFrom}
+                    max={getTodayBrt()}
+                    onChange={(e) => setCustomFrom(e.target.value)}
+                    required
+                  />
+                </label>
+                <label>
+                  Data final
+                  <input
+                    type="date"
+                    value={customTo}
+                    max={getTodayBrt()}
+                    onChange={(e) => setCustomTo(e.target.value)}
+                    required
+                  />
+                </label>
+                <button type="submit" className="panel-primary" disabled={isRefreshing}>
+                  Aplicar Período
+                </button>
+              </form>
+            )}
+          </section>
+
+          {/* RESUMO SUPERIOR: TOTAL DE CLIENTES ENVIADOS + STATUS DO RODÍZIO */}
           <div className="panel-stats">
-            <div>
-              <Users />
-              <strong>{attendants.length}</strong>
-              <span>Números / Filiais</span>
+            <div className="panel-stat-highlight">
+              <BarChart3 />
+              <strong>{totalRouted}</strong>
+              <span>
+                Clientes Enviados ({activePeriodLabel})
+              </span>
             </div>
             <div>
               <CircleCheck />
-              <strong>{attendants.filter((a) => a.active).length}</strong>
-              <span>Ativos no Rodízio</span>
+              <strong>{activeCount}</strong>
+              <span>Ativos no Rodízio (de {attendants.length})</span>
             </div>
             <div>
               <Pause />
-              <strong>{attendants.filter((a) => !a.active).length}</strong>
-              <span>Pausados</span>
+              <strong>{pausedCount}</strong>
+              <span>Pausados / Lotados</span>
             </div>
           </div>
 
           <section className="panel-card">
             <div className="panel-card-heading">
               <div>
-                <h2>Equipes e Números Cadastrados</h2>
-                <p>Os cliques dos usuários são distribuídos alternadamente entre os números ativos.</p>
+                <h2>Atendentes, Números e Clientes Direcionados</h2>
+                <p>
+                  Os cliques na página inicial alternam entre os atendentes ativos na ordem abaixo. Edite, pause quando estiver lotado ou salve para atualizar na hora.
+                </p>
               </div>
-              <span className={`panel-status ${hasUnsavedChanges ? 'pending' : ''}`}>
-                {hasUnsavedChanges ? 'Alterações não salvas' : 'Lista em produção'}
-              </span>
+              <div className="panel-card-heading-actions">
+                <span className={`panel-status ${hasUnsavedChanges ? 'pending' : ''}`}>
+                  {hasUnsavedChanges ? 'Alterações não salvas' : 'Lista em produção'}
+                </span>
+                {hasUnsavedChanges && (
+                  <button
+                    type="button"
+                    className="panel-primary"
+                    disabled={isSubmitting}
+                    onClick={handleSave}
+                  >
+                    <Save size={16} />
+                    {isSubmitting ? 'Salvando…' : 'Salvar Alterações'}
+                  </button>
+                )}
+              </div>
             </div>
 
             <div className="panel-rows">
@@ -950,84 +1279,164 @@ function AdminPanelView({ navigate }: { navigate: (path: string) => void }) {
                 <p className="panel-empty">Nenhum atendente cadastrado. Adicione um número abaixo.</p>
               )}
 
-              {attendants.map((att) => (
-                <article className="panel-row" key={att.id}>
-                  <div className="panel-avatar">{att.name ? att.name.charAt(0).toUpperCase() : 'A'}</div>
-                  <div className="panel-row-fields">
-                    <label>
-                      Identificação / Filial
-                      <input
-                        aria-label={`Nome de ${att.name}`}
-                        maxLength={80}
-                        value={att.name}
-                        onChange={(e) =>
+              {attendants.map((att, index) => {
+                const countForPeriod = stats?.byAttendant?.[att.id] ?? 0;
+                const sharePct = totalRouted > 0 ? Math.round((countForPeriod / totalRouted) * 100) : 0;
+                const lastRoutedTs = stats?.lastRoutedAtByAttendant?.[att.id];
+                const normalizedDisplay = normalizeBrPhone(att.phone);
+
+                return (
+                  <article className={`panel-row ${att.active ? '' : 'paused'}`} key={att.id}>
+                    <div className="panel-row-order" aria-label="Ordem no rodízio">
+                      <button
+                        type="button"
+                        className="panel-order-btn"
+                        disabled={isSubmitting || index === 0}
+                        onClick={() => moveAttendant(index, -1)}
+                        title="Subir na ordem do rodízio"
+                        aria-label={`Subir ${att.name}`}
+                      >
+                        <ArrowUp size={14} />
+                      </button>
+                      <button
+                        type="button"
+                        className="panel-order-btn"
+                        disabled={isSubmitting || index === attendants.length - 1}
+                        onClick={() => moveAttendant(index, 1)}
+                        title="Descer na ordem do rodízio"
+                        aria-label={`Descer ${att.name}`}
+                      >
+                        <ArrowDown size={14} />
+                      </button>
+                    </div>
+
+                    <div className="panel-avatar">{att.name ? att.name.charAt(0).toUpperCase() : 'A'}</div>
+
+                    <div className="panel-row-main">
+                      <div className="panel-row-fields">
+                        <label>
+                          Identificação / Filial
+                          <input
+                            aria-label={`Nome de ${att.name}`}
+                            maxLength={80}
+                            value={att.name}
+                            onChange={(e) =>
+                              updateAttendantsList(
+                                attendants.map((n) => (n.id === att.id ? { ...n, name: e.target.value } : n))
+                              )
+                            }
+                            disabled={isSubmitting}
+                          />
+                        </label>
+                        <label>
+                          WhatsApp com DDD
+                          <input
+                            aria-label={`WhatsApp de ${att.name}`}
+                            inputMode="tel"
+                            maxLength={20}
+                            value={att.phone}
+                            onChange={(e) =>
+                              updateAttendantsList(
+                                attendants.map((n) =>
+                                  n.id === att.id ? { ...n, phone: e.target.value.replace(/\D/g, '') } : n
+                                )
+                              )
+                            }
+                            onBlur={() => {
+                              const norm = normalizeBrPhone(att.phone);
+                              if (norm !== att.phone) {
+                                updateAttendantsList(
+                                  attendants.map((n) => (n.id === att.id ? { ...n, phone: norm } : n))
+                                );
+                              }
+                            }}
+                            disabled={isSubmitting}
+                          />
+                          {isValidBrPhone(normalizedDisplay) && (
+                            <span className="panel-phone-preview">
+                              Exibição no site: {formatBrPhone(normalizedDisplay)}
+                            </span>
+                          )}
+                        </label>
+                      </div>
+
+                      <div className="panel-attendant-metrics">
+                        <span className="panel-metric-pill">
+                          <UserCheck size={14} />
+                          {countForPeriod} {countForPeriod === 1 ? 'cliente enviado' : 'clientes enviados'}
+                        </span>
+                        {totalRouted > 0 && (
+                          <span className="panel-metric-sub">{sharePct}% do período ({activePeriodLabel})</span>
+                        )}
+                        {lastRoutedTs && (
+                          <span className="panel-metric-sub">
+                            Último direcionamento:{' '}
+                            {new Date(lastRoutedTs).toLocaleString('pt-BR', {
+                              day: '2-digit',
+                              month: '2-digit',
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            })}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="panel-row-actions">
+                      <span className={`panel-badge ${att.active ? 'active' : ''}`}>
+                        {att.active ? 'Ativo' : 'Pausado'}
+                      </span>
+                      <button
+                        type="button"
+                        className="panel-secondary"
+                        disabled={isSubmitting}
+                        onClick={() =>
                           updateAttendantsList(
-                            attendants.map((n) => (n.id === att.id ? { ...n, name: e.target.value } : n))
+                            attendants.map((t) => (t.id === att.id ? { ...t, active: !t.active } : t))
                           )
                         }
+                      >
+                        {att.active ? <Pause size={15} /> : <Play size={15} />}
+                        {att.active ? 'Pausar' : 'Ativar'}
+                      </button>
+                      <button
+                        type="button"
+                        className="panel-delete"
                         disabled={isSubmitting}
-                      />
-                    </label>
-                    <label>
-                      WhatsApp com DDD
-                      <input
-                        aria-label={`WhatsApp de ${att.name}`}
-                        inputMode="tel"
-                        maxLength={20}
-                        value={att.phone}
-                        onChange={(e) =>
-                          updateAttendantsList(
-                            attendants.map((n) =>
-                              n.id === att.id ? { ...n, phone: e.target.value.replace(/\D/g, '') } : n
-                            )
-                          )
-                        }
-                        disabled={isSubmitting}
-                      />
-                    </label>
-                  </div>
-                  <div className="panel-row-actions">
-                    <span className={`panel-badge ${att.active ? 'active' : ''}`}>
-                      {att.active ? 'Ativo' : 'Pausado'}
-                    </span>
-                    <button
-                      className="panel-secondary"
-                      disabled={isSubmitting}
-                      onClick={() =>
-                        updateAttendantsList(
-                          attendants.map((t) => (t.id === att.id ? { ...t, active: !t.active } : t))
-                        )
-                      }
-                    >
-                      {att.active ? <Pause size={15} /> : <Play size={15} />}
-                      {att.active ? 'Pausar' : 'Continuar'}
-                    </button>
-                    <button
-                      className="panel-delete"
-                      disabled={isSubmitting}
-                      aria-label={`Excluir ${att.name}`}
-                      onClick={() => {
-                        if (window.confirm(`Excluir ${att.name}? A exclusão será aplicada ao salvar.`)) {
-                          updateAttendantsList(attendants.filter((t) => t.id !== att.id));
-                        }
-                      }}
-                    >
-                      <Trash2 size={17} />
-                    </button>
-                  </div>
-                </article>
-              ))}
+                        aria-label={`Excluir ${att.name}`}
+                        onClick={() => {
+                          if (window.confirm(`Excluir ${att.name}? A exclusão será aplicada ao salvar.`)) {
+                            updateAttendantsList(attendants.filter((t) => t.id !== att.id));
+                          }
+                        }}
+                      >
+                        <Trash2 size={17} />
+                      </button>
+                    </div>
+                  </article>
+                );
+              })}
             </div>
+
+            {stats && stats.unlistedAttendants.length > 0 && (
+              <div className="panel-unlisted-box">
+                <strong>Atendentes removidos com envios no período:</strong>{' '}
+                {stats.unlistedAttendants
+                  .map((u) => `${u.name} (${u.count})`)
+                  .join(' • ')}
+              </div>
+            )}
           </section>
 
           <section className="panel-card">
-            <h2>Adicionar Atendente ou Filial</h2>
+            <h2>Adicionar Novo Atendente ou Filial</h2>
+            <p>Adicione quantos atendentes quiser para entrar no rodízio automático de clientes.</p>
             <form className="panel-add" onSubmit={handleAddAttendant}>
               <label htmlFor="attendant-name">
-                Identificação (Ex.: Atendimento SP ou Filial ABC)
+                Identificação (Ex.: Atendente 2 - Filial SP)
                 <input
                   id="attendant-name"
-                  placeholder="Ex.: Filial SP ou Atendimento 2"
+                  placeholder="Ex.: Atendente 2 ou Filial ABC"
                   value={newName}
                   required
                   maxLength={80}
@@ -1039,7 +1448,7 @@ function AdminPanelView({ navigate }: { navigate: (path: string) => void }) {
                 WhatsApp com DDD (somente números)
                 <input
                   id="attendant-phone"
-                  placeholder="5511949283716"
+                  placeholder="5511910810467"
                   inputMode="tel"
                   value={newPhone}
                   required
@@ -1048,7 +1457,7 @@ function AdminPanelView({ navigate }: { navigate: (path: string) => void }) {
                   disabled={isSubmitting}
                 />
               </label>
-              <button className="panel-secondary" disabled={isSubmitting}>
+              <button type="submit" className="panel-secondary" disabled={isSubmitting}>
                 <Plus size={17} /> Adicionar
               </button>
             </form>
@@ -1056,7 +1465,7 @@ function AdminPanelView({ navigate }: { navigate: (path: string) => void }) {
 
           {!attendants.some((a) => a.active) && (
             <div className="panel-warning">
-              Atenção: Sem nenhum atendente ativo, os botões de WhatsApp do site ficarão indisponíveis para os visitantes.
+              Atenção: Sem nenhum atendente ativo, os botões de WhatsApp do site ficarão pausados para os visitantes.
             </div>
           )}
 
@@ -1074,7 +1483,7 @@ function AdminPanelView({ navigate }: { navigate: (path: string) => void }) {
 
           <footer className="panel-save">
             <div>
-              <strong>{hasUnsavedChanges ? 'Pronto para publicar suas alterações?' : 'Tudo atualizado'}</strong>
+              <strong>{hasUnsavedChanges ? 'Pronto para aplicar no site em tempo real?' : 'Tudo atualizado no site'}</strong>
               <p>
                 {updatedAt
                   ? `Último salvamento: ${new Date(updatedAt).toLocaleString('pt-BR')}`
@@ -1082,6 +1491,7 @@ function AdminPanelView({ navigate }: { navigate: (path: string) => void }) {
               </p>
             </div>
             <button
+              type="button"
               className="panel-primary"
               disabled={isSubmitting || !hasUnsavedChanges}
               onClick={handleSave}
@@ -1113,7 +1523,7 @@ function AdminPanelView({ navigate }: { navigate: (path: string) => void }) {
               placeholder="Digite a senha de administrador"
               onChange={(e) => setPasswordInput(e.target.value)}
             />
-            <button className="panel-primary" disabled={isSubmitting}>
+            <button type="submit" className="panel-primary" disabled={isSubmitting}>
               {isSubmitting ? 'Entrando…' : 'Entrar no Painel'}
             </button>
           </form>

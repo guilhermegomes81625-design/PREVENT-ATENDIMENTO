@@ -904,8 +904,133 @@
 .panel-header {
   justify-content: space-between;
   align-items: center;
-  margin: 0 0 30px;
+  gap: 16px;
+  margin: 0 0 22px;
   display: flex;
+}
+
+.panel-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.panel-live-strip {
+  background: #ffffff;
+  border: 1px solid #d9e6f2;
+  border-radius: 14px;
+  padding: 14px 18px;
+  margin-bottom: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.panel-live-info {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 13px;
+  color: #334e68;
+}
+
+.panel-live-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #10b981;
+  box-shadow: 0 0 0 4px rgba(16, 185, 129, 0.16);
+  flex-shrink: 0;
+}
+
+.panel-live-dot.paused {
+  background: #f59e0b;
+  box-shadow: 0 0 0 4px rgba(245, 158, 11, 0.16);
+}
+
+.panel-period-bar {
+  background: #ffffff;
+  border: 1px solid #e0e7ee;
+  border-radius: 14px;
+  padding: 16px 20px;
+  margin-bottom: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.panel-period-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.panel-period-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #152943;
+}
+
+.panel-period-range-text {
+  font-size: 12px;
+  color: #627389;
+  font-weight: 500;
+}
+
+.panel-period-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.panel-period-btn {
+  color: #334e68;
+  background: #f4f7fb;
+  border: 1px solid #dce5ef;
+  border-radius: 9px !important;
+  min-height: 36px !important;
+  padding: 7px 14px !important;
+  font-size: 13px !important;
+  font-weight: 600 !important;
+}
+
+.panel-period-btn:hover:not(:disabled) {
+  background: #e6eff8;
+  border-color: #b8cde3;
+}
+
+.panel-period-btn.active {
+  color: #ffffff;
+  background: #0284c7;
+  border-color: #0284c7;
+}
+
+.panel-custom-range {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-top: 10px;
+  border-top: 1px solid #edf1f5;
+}
+
+.panel-custom-range label {
+  min-width: 155px;
+}
+
+.panel-custom-range input[type='date'] {
+  min-height: 38px;
+  padding: 7px 10px;
+  font-size: 13px;
 }
 
 .panel-shell h1 {
@@ -966,6 +1091,25 @@
   background: #eff4f9;
 }
 
+.panel-link-btn {
+  color: #0369a1;
+  background: #f0f9ff;
+  border: 1px solid #bae6fd;
+  border-radius: 10px;
+  min-height: 38px;
+  padding: 8px 13px;
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.panel-link-btn:hover {
+  background: #e0f2fe;
+}
+
 .panel-shell label {
   color: #52667c;
   flex-direction: column;
@@ -1005,9 +1149,14 @@
   border-radius: 14px;
   grid-template-columns: 28px 1fr;
   align-items: center;
-  gap: 8px 12px;
-  padding: 22px;
+  gap: 6px 12px;
+  padding: 20px 22px;
   display: grid;
+}
+
+.panel-stats > div.panel-stat-highlight {
+  background: linear-gradient(135deg, #f0f9ff 0%, #ffffff 100%);
+  border-color: #bae6fd;
 }
 
 .panel-stats svg {
@@ -1018,8 +1167,8 @@
 }
 
 .panel-stats strong {
-  font-size: 27px;
-  line-height: 1;
+  font-size: 28px;
+  line-height: 1.05;
   color: #152943;
 }
 
@@ -1045,6 +1194,13 @@
   display: flex;
 }
 
+.panel-card-heading-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
 .panel-status,
 .panel-badge {
   color: #047857;
@@ -1063,10 +1219,34 @@
 
 .panel-row {
   border-top: 1px solid #edf1f5;
-  align-items: center;
-  gap: 16px;
+  align-items: flex-start;
+  gap: 14px;
   padding: 18px 0;
   display: flex;
+}
+
+.panel-row.paused {
+  opacity: 0.84;
+}
+
+.panel-row-order {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.panel-order-btn {
+  min-height: 28px !important;
+  padding: 4px 6px !important;
+  border-radius: 7px !important;
+  background: #f8fafc;
+  border: 1px solid #dce5ef;
+  color: #486581;
+}
+
+.panel-order-btn:hover:not(:disabled) {
+  background: #e6eff8;
 }
 
 .panel-avatar {
@@ -1082,18 +1262,58 @@
   font-size: 16px;
 }
 
-.panel-row-fields {
+.panel-row-main {
   flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.panel-row-fields {
+  width: 100%;
   grid-template-columns: 1fr 1fr;
   gap: 12px;
   min-width: 0;
   display: grid;
 }
 
+.panel-phone-preview {
+  font-size: 11.5px;
+  color: #627389;
+  font-weight: 500;
+}
+
+.panel-attendant-metrics {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.panel-metric-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: #f0f9ff;
+  border: 1px solid #bae6fd;
+  color: #0369a1;
+  border-radius: 8px;
+  padding: 5px 10px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.panel-metric-sub {
+  font-size: 12px;
+  color: #627389;
+}
+
 .panel-row-actions {
   align-items: center;
   gap: 8px;
   display: flex;
+  padding-top: 22px;
 }
 
 .panel-badge {
@@ -1104,6 +1324,16 @@
 .panel-badge.active {
   color: #047857;
   background: #edf6f2;
+}
+
+.panel-unlisted-box {
+  margin-top: 12px;
+  padding: 12px 14px;
+  background: #f8fafc;
+  border: 1px dashed #cbd5e1;
+  border-radius: 10px;
+  font-size: 12.5px;
+  color: #475569;
 }
 
 .panel-delete {
@@ -1301,6 +1531,7 @@
     padding: 25px 14px;
   }
   .panel-header {
+    flex-direction: column;
     align-items: flex-start;
   }
   .panel-shell h1 {
@@ -1320,11 +1551,11 @@
   }
   .panel-row-fields {
     grid-template-columns: 1fr;
-    width: calc(100% - 54px);
   }
   .panel-row-actions {
     justify-content: flex-end;
     width: 100%;
+    padding-top: 4px;
   }
   .panel-add {
     grid-template-columns: 1fr;
@@ -1334,16 +1565,11 @@
     align-items: stretch;
   }
   .panel-stats {
-    gap: 8px;
+    grid-template-columns: 1fr;
+    gap: 10px;
   }
   .panel-stats > div {
-    text-align: center;
-    grid-template-columns: 1fr;
-    justify-items: center;
-    padding: 14px 10px;
-  }
-  .panel-stats svg {
-    grid-row: auto;
+    padding: 16px 18px;
   }
   .panel-login {
     margin: 5vh auto;
